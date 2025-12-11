@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Private Two-Person Chat</title>
+  <style>
+    /* Simple, cute styles */
+    :root{--bg:#0f1724;--card:#0b1220;--accent:#7c3aed;--muted:#94a3b8}
+    html,body{height:100%;margin:0;font-family:Inter, system-ui, -apple-system, Segoe UI, Roboto, "Helvetica Neue", Arial}
+    body{background:linear-gradient(180deg,#071022 0%, #081426 100%);color:#e6eef8;display:flex;align-items:center;justify-content:center}
+    .app{width:100%;max-width:760px;height:90vh;background:var(--card);border-radius:16px;box-shadow:0 10px 30px rgba(2,6,23,.6);display:grid;grid-template-rows:1fr auto}
+    header{padding:16px;border-bottom:1px solid rgba(255,255,255,.03);display:flex;align-items:center;gap:12px}
+    header .dot{width:12px;height:12px;border-radius:50%;background:var(--accent)}
+    .room{font-weight:700}
+    .content{display:flex;gap:16px;padding:16px;height:calc(100% - 96px)}
+    .sidebar{width:220px;background:linear-gradient(180deg, rgba(255,255,255,.02), transparent);border-radius:12px;padding:12px;box-sizing:border-box}
+    .messages{flex:1;display:flex;flex-direction:column;height:100%;overflow:hidden}
+    .messages-list{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:8px}
+    .msg{max-width:70%;padding:10px 12px;border-radius:12px;background:rgba(255,255,255,.03)}
+    .me{align-self:flex-end;background:linear-gradient(90deg,var(--accent),#4c1d95)}
+    .meta{font-size:12px;color:var(--muted);margin-bottom:6px}
+    .composer{display:flex;padding:12px;border-top:1px solid rgba(255,255,255,.02);gap:8px}
+    .composer input[type=text]{flex:1;padding:10px;border-radius:10px;border:1px solid rgba(255,255,255,.03);background:transparent;color:inherit}
+    .btn{background:var(--accent);border:none;padding:10px 14px;border-radius:10px;color:white;cursor:pointer}
+    .small{font-size:13px;color:var(--muted)}
+    .auth{display:flex;flex-direction:column;gap:8px}
+    .auth input{padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,.03);background:transparent;color:inherit}
+    .center{display:flex;align-items:center;justify-content:center;height:100%}
+    .hint{font-size:12px;color:var(--muted)}
+  </style>
+</head>
+<body>
+  <div class="app" id="app">
+    <header>
+      <div class="dot"></div>
+      <div>
+        <div class="room">Private Chat — just us</div>
+        <div class="small">End-to-end-ish vibes: messages stored in Firestore, access limited by rules</div>
+      </div>
+    </header>
+
+    <div class="content">
+      <div class="sidebar">
+        <div id="signedInAs" class="small hint">Not signed in</div>
+        <hr style="opacity:.06;margin:10px 0">
+        <div class="auth" id="authUI">
+          <input id="email" placeholder="email" />
+          <input id="password" placeholder="password" type="password" />
+          <input id="roomCode" placeholder="room code (set by you)" />
+          <div style="display:flex;gap:8px">
+            <button class="btn" id="signupBtn">Sign up</button>
+            <button class="btn" id="loginBtn">Log in</button>
+          </div>
+          <div class="hint" style="margin-top:6px">Pro tip: you can also create users in Firebase Console and skip signing up from the UI.</div>
+        </div>
+        <div style="margin-top:12px">
+          <div class="small">Tips</div>
+          <ul style="padding-left:18px;margin:6px 0 0 0;color:var(--muted)">
+            <li>Create exactly two Firebase users (or use signup with a shared room code)</li>
+            <li>Paste your Firebase config into the file where indicated</li>
+            <li>Set Firestore rules (see README snippet) to restrict access to your two UIDs</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="messages">
+        <div class="messages-list" id="messagesList"></div>
+        <div class="composer" id="composer">
+          <input id="msgInput" placeholder="Say something..." />
+          <button class="btn" id="sendBtn">Send</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Firebase SDKs (compat) -->
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-firestore-compat.js"></script>
+
+  <script>
+    // ---------- PASTE YOUR FIREBASE CONFIG BELOW ----------
+    // Create a Firebase project at https://console.firebase.google.com
+    // Enable Authentication -> Sign-in method -> Email/Password
+    // Create two users (Users -> Add user) OR let both sign up here with a shared room code.
+    const firebaseConfig = {
+      apiKey: "AIzaSyB8dHCtlyNBArZUsgG9Tot-xiUx4nPTJbk",
+      authDomain: "kija2025.firebaseapp.com",
+      projectId: "kija2025",
+      storageBucket: "kija2025.firebasestorage.app",
+      messagingSenderId: "812861423740",
+      appId: "1:812861423740:web:79d8e4b45cf301af0f49f9",
+      measurementId: "G-V26Y08LSNW"
+    };
+    // ----------------------------------------------------
+
+    firebase.initializeApp(firebaseConfig);
+    const auth = firebase.auth();
+    const db = firebase.firestore();
+
+    // UI refs
+    const emailEl = document.getElementById('email');
+    const passEl = document.getElementById('password');
+    const roomEl = document.getElementById('roomCode');
+    const signupBtn = document.getElementById('signupBtn');
+    const loginBtn = document.getElementById('loginBtn');
+    const signedInAs = document.getElementById('signedInAs');
+    const authUI = document.getElementById('authUI');
+    const messagesList = document.getElementById('messagesList');
+    const msgInput = document.getElementById('msgInput');
+    const sendBtn = document.getElementById('sendBtn');
+    const composer = document.getElementById('composer');
+
+    // Simple client-side room code check for signup (you can also create users manually)
+    const EXPECTED_ROOM_CODE = 'kija2025'; // change this before deploying
+
+    signupBtn.addEventListener('click', async ()=>{
+      const email = emailEl.value.trim();
+      const pw = passEl.value;
+      const code = roomEl.value.trim();
+      if(!email||!pw||!code){alert('email, password and room code required');return}
+      if(code !== EXPECTED_ROOM_CODE){alert('wrong room code');return}
+      try{await auth.createUserWithEmailAndPassword(email,pw);}catch(e){alert(e.message)}
+    })
+
+    loginBtn.addEventListener('click', async ()=>{
+      const email = emailEl.value.trim();
+      const pw = passEl.value;
+      if(!email||!pw){alert('email and password required');return}
+      try{await auth.signInWithEmailAndPassword(email,pw);}catch(e){alert(e.message)}
+    })
+
+    auth.onAuthStateChanged(async user =>{
+      if(user){
+        signedInAs.innerText = `Signed in: ${user.email}`;
+        authUI.style.display = 'none';
+        composer.style.display = 'flex';
+        // start listening to messages
+        subscribeToMessages();
+      } else {
+        signedInAs.innerText = 'Not signed in';
+        authUI.style.display = 'block';
+        composer.style.display = 'none';
+        messagesList.innerHTML = '';
+        unsubscribeMessages();
+      }
+    })
+
+    // Firestore live listener
+    let unsubscribe = null;
+    function subscribeToMessages(){
+      if(unsubscribe) return;
+      unsubscribe = db.collection('messages').orderBy('ts').onSnapshot(snap=>{
+        messagesList.innerHTML = '';
+        snap.forEach(doc=>{
+          const data = doc.data();
+          const el = document.createElement('div');
+          el.className = 'msg' + (data.uid === (auth.currentUser && auth.currentUser.uid) ? ' me' : '');
+          const meta = document.createElement('div'); meta.className='meta'; meta.innerText = `${data.name || data.email} • ${new Date(data.ts?.toDate ? data.ts.toDate() : data.ts).toLocaleString()}`;
+          const body = document.createElement('div'); body.innerText = data.text;
+          el.appendChild(meta); el.appendChild(body);
+          messagesList.appendChild(el);
+        });
+        messagesList.scrollTop = messagesList.scrollHeight;
+      })
+    }
+    function unsubscribeMessages(){ if(unsubscribe){ unsubscribe(); unsubscribe = null } }
+
+    sendBtn.addEventListener('click', async ()=>{
+      const text = msgInput.value.trim();
+      if(!text) return;
+      const u = auth.currentUser;
+      try{
+        await db.collection('messages').add({
+          text,
+          ts: firebase.firestore.FieldValue.serverTimestamp(),
+          uid: u.uid,
+          email: u.email,
+          name: u.displayName || ''
+        });
+        msgInput.value='';
+      }catch(e){alert(e.message)}
+    })
+
+    // optional: press Enter to send
+    msgInput.addEventListener('keypress', e=>{ if(e.key==='Enter'){ sendBtn.click(); e.preventDefault() } })
+
+  </script>
+
+  <!-- README / Setup notes (visible in file too) -->
+  <!--
+    SETUP STEPS (do these in Firebase console):
+    1) Create a Firebase project: https://console.firebase.google.com
+    2) Firestore: Create database in production or test mode (we'll lock it down with rules next)
+    3) Authentication -> Sign-in method -> enable Email/Password
+    4) Create two users: Authentication -> Users -> Add user (or use the signup form with a shared room code)
+    5) Copy your Firebase config (Project settings -> SDK setup) into firebaseConfig above
+
+    IMPORTANT: Lock your Firestore with rules so only your two UIDs can read/write. Example rule:
+
+    // Firestore rules — replace UID_A and UID_B with the actual user UIDs from Firebase Auth
+    rules_version = '2';
+    service cloud.firestore {
+      match /databases/{database}/documents {
+        match /messages/{msg} {
+          allow read, write: if request.auth != null && (request.auth.uid == 'UID_A' || request.auth.uid == 'UID_B');
+        }
+      }
+    }
+
+    To get the UIDs: in Firebase Console -> Authentication -> click a user -> you will see the UID. Paste both into rules.
+
+    DEPLOY: you can host this static file on Vercel, Netlify, or Firebase Hosting. For quick testing, open the file locally but oauth callbacks require hosted domain.
+
+    SECURITY NOTE: This example uses client-side checks for a "room code" on sign up as convenience. The true security comes from Firebase Authentication + Firestore rules. Make sure to set the rules before sharing the app's URL.
+  -->
+</body>
+</html>
